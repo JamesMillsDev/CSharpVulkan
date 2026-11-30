@@ -1,220 +1,179 @@
 ﻿using System.Runtime.InteropServices;
-
+using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.EXT;
 
 namespace Engine
 {
-	public class VkContext : IDisposable
-	{
-		public static VkContext Instance { get; private set; }
+    public unsafe partial class VkContext : IDisposable
+    {
+        private readonly Vk vk = Vk.GetApi();
 
-		private static List<string> EnabledInstanceExtensions
-		{
-			get
-			{
-				List<string> enabledInstanceExtensions = [ExtDebugUtils.ExtensionName];
-				if(RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-				{
-					enabledInstanceExtensions.Add("VK_LAYER_portability_enumeration");
-				}
+        private readonly Instance instance;
+        private readonly DebugUtilsMessengerEXT debugUtilsMessenger;
+        private readonly PhysicalDevice physicalDevice;
+        private readonly Device device;
+        private readonly CommandPool commandPool;
+        private readonly Queue mainQueue;
 
-				return enabledInstanceExtensions;
-			}
-		}
+        private readonly uint mainQueueIndex;
 
-		private static List<string> EnabledLayers => ["VK_LAYER_KHRONOS_validation"];
+        private readonly ExtDebugUtils extDebugUtils;
 
-		public static VkContext Create()
-		{
-			Instance = new VkContext();
+        public VkContext()
+        {
+            //enable debugging features
+            List<string> enabledInstanceExtensions = [ExtDebugUtils.ExtensionName];
+            List<string> enabledLayers = ["VK_LAYER_KHRONOS_validation"];
+            InstanceCreateFlags flags = InstanceCreateFlags.None;
 
-			return Instance;
-		}
+            //check for iOS
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                enabledInstanceExtensions.Add("VK_KHR_portability_enumeration");
+                flags |= InstanceCreateFlags.EnumeratePortabilityBitKhr;
+            }
 
-		public VkInstance? VkInstance { get; }
-		public VkDevice? Device { get; }
-		public VkCommandPool? CommandPool { get; }
-		public VkQueue? MainQueue { get; }
+            byte** pPEnabledLayers = (byte**)SilkMarshal.StringArrayToPtr(enabledLayers.ToArray());
+            byte** pPEnabledInstanceExtensions = (byte**)SilkMarshal.StringArrayToPtr(enabledInstanceExtensions.ToArray());
 
-		private readonly Stack<IDisposable> disposables = new();
+            ApplicationInfo appInfo = new()
+            {
+                SType = StructureType.ApplicationInfo,
+                ApiVersion = Vk.Version13 //Version 1.3
+            };
 
-		private VkContext()
-		{
-			Instance = this;
+            DebugUtilsMessengerCreateInfoEXT debugInfo = new()
+            {
+                SType = StructureType.DebugUtilsMessengerCreateInfoExt,
+                MessageSeverity = DebugUtilsMessageSeverityFlagsEXT.ErrorBitExt |
+                                  DebugUtilsMessageSeverityFlagsEXT.WarningBitExt,
+                MessageType = DebugUtilsMessageTypeFlagsEXT.ValidationBitExt |
+                              DebugUtilsMessageTypeFlagsEXT.PerformanceBitExt |
+                              DebugUtilsMessageTypeFlagsEXT.DeviceAddressBindingBitExt,
+                PfnUserCallback = (DebugUtilsMessengerCallbackFunctionEXT)DebugCallback
+            };
 
-			try
-			{
-				VkArrayStrings arrayStrings = new(EnabledLayers, EnabledInstanceExtensions);
+            InstanceCreateInfo instanceInfo = new()
+            {
+                SType = StructureType.InstanceCreateInfo,
+                Flags = flags,
+                EnabledLayerCount = (uint)enabledLayers.Count,
+                PpEnabledLayerNames = pPEnabledLayers,
+                EnabledExtensionCount = (uint)enabledInstanceExtensions.Count,
+                PpEnabledExtensionNames = pPEnabledInstanceExtensions,
+                PApplicationInfo = &appInfo,
+                PNext = &debugInfo
+            };
 
-				VkInstance = QueueDestruction(new VkInstance(ref arrayStrings));
+            if (vk.CreateInstance(ref instanceInfo, null, out instance) != Result.Success)
+            {
+                throw new Exception("Instance could not be created");
+            }
 
-				uint mainQueueIndex = 0u;
-				Device = QueueDestruction(new VkDevice(ref arrayStrings, VkInstance, ref mainQueueIndex));
+            if (!vk.TryGetInstanceExtension(instance, out extDebugUtils))
+            {
+                throw new Exception($"Could not get instance extension {ExtDebugUtils.ExtensionName}");
+            }
 
-				VkInstance.Api.GetDeviceQueue(Device, mainQueueIndex, 0, out Queue mainVkQueue);
-				MainQueue = QueueDestruction(new VkQueue(mainQueueIndex, mainVkQueue));
+            extDebugUtils.CreateDebugUtilsMessenger(instance, ref debugInfo, null, out debugUtilsMessenger);
 
-				CommandPool = QueueDestruction(new VkCommandPool(VkInstance, Device, MainQueue));
+            //select discrete gpu - if none is available use first device
+            IReadOnlyCollection<PhysicalDevice>? devices = vk.GetPhysicalDevices(instance);
+            foreach (PhysicalDevice gpu in devices)
+            {
+                PhysicalDeviceProperties properties = vk.GetPhysicalDeviceProperties(gpu);
+                if (properties.DeviceType == PhysicalDeviceType.DiscreteGpu) physicalDevice = gpu;
+            }
 
-				arrayStrings.Dispose();
-			}
-			catch(Exception e)
-			{
-				Console.WriteLine(e);
-			}
-		}
+            if (physicalDevice.Handle == 0) physicalDevice = devices.First();
+            PhysicalDeviceProperties deviceProps = vk.GetPhysicalDeviceProperties(physicalDevice);
+            Console.WriteLine(SilkMarshal.PtrToString((nint)deviceProps.DeviceName));
 
-		public VkAllocatedImage CreateImage(uint width, uint height, Format imageFormat,
-		                                    MemoryPropertyFlags memoryFlags, ImageUsageFlags imageUsageFlags)
-		{
-			if(VkInstance == null)
-			{
-				throw new InvalidOperationException("Instance is null");
-			}
+            List<string> enabledDeviceExtensions = []; //empty for now!
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                enabledDeviceExtensions.Add("VK_KHR_portability_subset");
+            byte** pPEnabledDeviceExtensions = (byte**)SilkMarshal.StringArrayToPtr(enabledDeviceExtensions.ToArray());
 
-			return Device == null
-				       ? throw new InvalidOperationException("Device is null")
-				       : new VkAllocatedImage(width, height, imageFormat, memoryFlags, imageUsageFlags, VkInstance,
-				                              Device);
-		}
+            float defaultPriority = 1.0f;
+            uint queueFamilyCount = 0u;
+            vk.GetPhysicalDeviceQueueFamilyProperties(physicalDevice, ref queueFamilyCount, null);
+            QueueFamilyProperties[] queueFamilies = new QueueFamilyProperties[queueFamilyCount];
+            fixed (QueueFamilyProperties* pQueueFamilies = queueFamilies)
+                vk.GetPhysicalDeviceQueueFamilyProperties(physicalDevice, ref queueFamilyCount, pQueueFamilies);
+            for (uint i = 0u; i < queueFamilies.Length; i++)
+            {
+                if (queueFamilies[i].QueueFlags.HasFlag(QueueFlags.GraphicsBit) ||
+                    queueFamilies[i].QueueFlags.HasFlag(QueueFlags.ComputeBit))
+                {
+                    mainQueueIndex = i;
+                    break;
+                }
+            }
 
-		public VkAllocatedBuffer CreateBuffer(uint size, BufferUsageFlags usageFlags, MemoryPropertyFlags memoryFlags)
-		{
-			if(VkInstance == null)
-			{
-				throw new InvalidOperationException("Instance is null");
-			}
+            DeviceQueueCreateInfo queueCreateInfo = new()
+            {
+                SType = StructureType.DeviceQueueCreateInfo,
+                QueueCount = 1,
+                QueueFamilyIndex = mainQueueIndex,
+                PQueuePriorities = &defaultPriority
+            };
 
-			return Device == null
-				       ? throw new InvalidOperationException("Device is null")
-				       : new VkAllocatedBuffer(size, usageFlags, memoryFlags, VkInstance, Device);
-		}
+            DeviceCreateInfo deviceCreateInfo = new()
+            {
+                SType = StructureType.DeviceCreateInfo,
+                EnabledLayerCount = (uint)enabledLayers.Count,
+                PpEnabledLayerNames = pPEnabledLayers,
+                EnabledExtensionCount = (uint)enabledDeviceExtensions.Count,
+                PpEnabledExtensionNames = pPEnabledDeviceExtensions,
+                QueueCreateInfoCount = 1,
+                PQueueCreateInfos = &queueCreateInfo
+            };
 
-		public unsafe DescriptorSetLayout CreateDescriptorSetLayout(DescriptorSetLayoutBinding[] bindings)
-		{
-			if(VkInstance == null)
-			{
-				throw new InvalidOperationException("Instance is null");
-			}
+            if (vk.CreateDevice(physicalDevice, ref deviceCreateInfo, null, out device) != Result.Success)
+            {
+                throw new Exception("Could not create device");
+            }
 
-			if(Device == null)
-			{
-				throw new InvalidOperationException("Device is null");
-			}
+            vk.GetDeviceQueue(device, mainQueueIndex, 0, out mainQueue);
 
-			fixed(DescriptorSetLayoutBinding* pBindings = bindings)
-			{
-				DescriptorSetLayoutCreateInfo createInfo = new()
-				{
-					SType = StructureType.DescriptorSetLayoutCreateInfo,
-					BindingCount = 1,
-					PBindings = pBindings
-				};
+            SilkMarshal.Free((nint)pPEnabledLayers);
+            SilkMarshal.Free((nint)pPEnabledInstanceExtensions);
+            SilkMarshal.Free((nint)pPEnabledDeviceExtensions);
 
-				return VkInstance.Api.CreateDescriptorSetLayout(Device, ref createInfo, null,
-				                                                out DescriptorSetLayout layout) != Result.Success
-					       ? throw new InvalidOperationException("Failed to create descriptor set layout")
-					       : layout;
-			}
-		}
+            CommandPoolCreateInfo poolInfo = new()
+            {
+                SType = StructureType.CommandPoolCreateInfo,
+                QueueFamilyIndex = mainQueueIndex,
+                Flags = CommandPoolCreateFlags.TransientBit | CommandPoolCreateFlags.ResetCommandBufferBit
+            };
+            if (vk.CreateCommandPool(device, ref poolInfo, null, out commandPool) != Result.Success)
+                throw new Exception("Could not create command pool");
+        }
 
-		public unsafe void DestroyDescriptorSetLayout(DescriptorSetLayout layout)
-		{
-			if(VkInstance == null)
-			{
-				throw new InvalidOperationException("Instance is null");
-			}
+        private static uint DebugCallback(DebugUtilsMessageSeverityFlagsEXT severityFlags,
+            DebugUtilsMessageTypeFlagsEXT messageTypeFlags,
+            DebugUtilsMessengerCallbackDataEXT* pCallbackData,
+            void* pUserData)
+        {
+            string? message = Marshal.PtrToStringAnsi((nint)pCallbackData->PMessage);
+            Console.WriteLine($"[Vulkan]: {severityFlags}: {message}");
+            return Vk.False;
+        }
 
-			if(Device == null)
-			{
-				throw new InvalidOperationException("Device is null");
-			}
+        public Result SubmitMainQueue(SubmitInfo submitInfo, Fence fence) =>
+            vk.QueueSubmit(mainQueue, 1, ref submitInfo, fence);
 
-			VkInstance.Api.DestroyDescriptorSetLayout(Device, layout, null);
-		}
+        private Result WaitForQueue() => vk.QueueWaitIdle(mainQueue);
 
-		public unsafe PipelineLayout CreatePipelineLayout(DescriptorSetLayout layout)
-		{
-			if(VkInstance == null)
-			{
-				throw new InvalidOperationException("Instance is null");
-			}
-
-			if(Device == null)
-			{
-				throw new InvalidOperationException("Device is null");
-			}
-
-			PipelineLayoutCreateInfo createInfo = new()
-			{
-				SType = StructureType.PipelineLayoutCreateInfo,
-				SetLayoutCount = 1,
-				PSetLayouts = &layout
-			};
-
-			return
-				VkInstance.Api.CreatePipelineLayout(Device, ref createInfo, null, out PipelineLayout pipelineLayout) !=
-				Result.Success
-					? throw new InvalidOperationException("Failed to create pipeline layout")
-					: pipelineLayout;
-		}
-
-		public unsafe void DestroyPipelineLayout(PipelineLayout layout)
-		{
-			if(VkInstance == null)
-			{
-				throw new InvalidOperationException("Instance is null");
-			}
-
-			if(Device == null)
-			{
-				throw new InvalidOperationException("Device is null");
-			}
-
-			VkInstance.Api.DestroyPipelineLayout(Device, layout, null);
-		}
-
-		public void Dispose()
-		{
-			while(disposables.Count > 0)
-			{
-				disposables.Pop().Dispose();
-			}
-		}
-
-		private T QueueDestruction<T>(T resource) where T : IDisposable
-		{
-			disposables.Push(resource);
-
-			return resource;
-		}
-
-		public unsafe void UpdateDescriptorSetImage(ref DescriptorSet set, DescriptorImageInfo imageInfo, DescriptorType type,
-		                                     uint binding)
-		{
-			if(VkInstance == null)
-			{
-				throw new InvalidOperationException("Instance is null");
-			}
-
-			if(Device == null)
-			{
-				throw new InvalidOperationException("Device is null");
-			}
-
-			WriteDescriptorSet write = new WriteDescriptorSet
-			{
-				SType = StructureType.WriteDescriptorSet,
-				DstSet = set,
-				DstBinding = binding,
-				DstArrayElement = 0,
-				DescriptorCount = 1,
-				PImageInfo = &imageInfo,
-				DescriptorType = type
-			};
-			
-			VkInstance.Api.UpdateDescriptorSets(Device, 1, ref write, 0, default);
-		}
-	}
+        public void Dispose()
+        {
+            vk.DestroyCommandPool(device, commandPool, null);
+            vk.DestroyDevice(device, null);
+            extDebugUtils.DestroyDebugUtilsMessenger(instance, debugUtilsMessenger, null);
+            vk.DestroyInstance(instance, null);
+            vk.Dispose();
+            extDebugUtils.Dispose();
+        }
+    }
 }

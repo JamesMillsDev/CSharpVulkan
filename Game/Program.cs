@@ -1,158 +1,82 @@
 ﻿using Engine;
-
+using RaytracingVulkan;
 using Silk.NET.Vulkan;
-
 using SkiaSharp;
-
 using Buffer = System.Buffer;
 
-namespace Game
+unsafe
 {
-	public static class Program
-	{
-		public static unsafe void Main(string[] args)
-		{
-			using(VkContext ctx = VkContext.Create())
-			{
-				VkAllocatedBuffer buffer = ctx.CreateBuffer(500 * 500 * 4, BufferUsageFlags.TransferDstBit,
-				                                            MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
-				
-				DescriptorPoolSize[] poolSizes = [new() { Type = DescriptorType.StorageImage, DescriptorCount = 1000 }];
-				using VkDescriptorPool descriptorPool = new(poolSizes);
+    using VkContext ctx = new();
 
-				DescriptorSetLayoutBinding binding = new()
-				{
-					Binding = 0,
-					DescriptorCount = 1,
-					DescriptorType = DescriptorType.StorageImage,
-					StageFlags = ShaderStageFlags.ComputeBit
-				};
-				DescriptorSetLayout layout = ctx.CreateDescriptorSetLayout([binding]);
-				DescriptorSet descriptorSet = descriptorPool.AllocateDescriptorSet(layout);
+    //pipeline creation
+    DescriptorPoolSize[] poolSizes = [new() {Type = DescriptorType.StorageImage, DescriptorCount = 1000}];
+    DescriptorPool descriptorPool = ctx.CreateDescriptorPool(poolSizes);
+    DescriptorSetLayoutBinding binding = new()
+    {
+        Binding = 0,
+        DescriptorCount = 1,
+        DescriptorType = DescriptorType.StorageImage,
+        StageFlags = ShaderStageFlags.ComputeBit
+    };
+    DescriptorSetLayout setLayout = ctx.CreateDescriptorSetLayout([binding]);
+    DescriptorSet descriptorSet = ctx.AllocateDescriptorSet(descriptorPool, setLayout);
 
-				using VkPipeline.Shader shader = new("./Resources/Shaders/raytracing.comp.spv");
-				PipelineLayout pipelineLayout = ctx.CreatePipelineLayout(layout);
-				using VkPipeline pipeline = VkPipeline.CreateCompute(pipelineLayout, shader);
+    ShaderModule shaderModule = ctx.LoadShaderModule("./Resources/Shaders/raytracing.comp.spv");
+    PipelineLayout pipelineLayout = ctx.CreatePipelineLayout(setLayout);
+    Pipeline pipeline = ctx.CreateComputePipeline(pipelineLayout, shaderModule);
 
-				using VkAllocatedImage img = ctx.CreateImage(500, 500, Format.R8G8B8A8Unorm,
-				                                               MemoryPropertyFlags.DeviceLocalBit,
-				                                               ImageUsageFlags.StorageBit |
-				                                               ImageUsageFlags.TransferDstBit |
-				                                               ImageUsageFlags.TransferSrcBit);
-				using Texture texture = new Texture(img, Format.R8G8B8A8Unorm);
-				img.Transition(ImageLayout.Undefined, ImageLayout.General);
+    //image creation
+    AllocatedImage image = ctx.CreateImage(500, 500, Format.R8G8B8A8Unorm, MemoryPropertyFlags.DeviceLocalBit, ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
+    ImageView imageView = ctx.CreateImageView(image.Image, Format.R8G8B8A8Unorm);
+    ctx.TransitionImageLayout(image.Image, ImageLayout.Undefined, ImageLayout.General);
+    DescriptorImageInfo imageInfo = new()
+    {
+        ImageLayout = ImageLayout.General,
+        ImageView = imageView
+    };
+    ctx.UpdateDescriptorSetImage(ref descriptorSet, imageInfo, DescriptorType.StorageImage, 0);
 
-				DescriptorImageInfo imageInfo = new()
-				{
-					ImageLayout = ImageLayout.General,
-					ImageView = texture
-				};
-				ctx.UpdateDescriptorSetImage(ref descriptorSet, imageInfo, DescriptorType.StorageImage, 0);
+    //execute compute shader
+    CommandBuffer cmd = ctx.BeginSingleTimeCommands();
+    ctx.BindComputePipeline(cmd, pipeline);
+    ctx.BindComputeDescriptorSet(cmd, descriptorSet, pipelineLayout);
+    ctx.Dispatch(cmd, 500/8, 500/8, 1);
+    ctx.EndSingleTimeCommands(cmd);
 
-				ctx.CommandPool?.ImmediateSubmit(cmd =>
-				{
-					Vk vk = ctx.VkInstance.Api;
-					vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, pipeline);
-					vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, pipelineLayout, 0, 1, descriptorSet, 0,
-					                         null);
-					vk.CmdDispatch(cmd, (500 + 31) / 32, (500 + 31) / 32, 1);
-				});
-				
-				img.CopyTo(buffer, new Extent3D(500, 500, 1), ImageLayout.General);
-				
-				void* mapped = default;
-				/*buffer.Map(ref mapped);
-				fixed(void* imgData = texture)
-				{
-					Buffer.MemoryCopy(imgData, mapped, imageData.Length * sizeof(uint), imageData.Length * sizeof(uint));
-				}
+    //destroy pipeline objects
+    ctx.DestroyDescriptorPool(descriptorPool);
+    ctx.DestroyDescriptorSetLayout(setLayout);
+    ctx.DestroyShaderModule(shaderModule);
+    ctx.DestroyPipelineLayout(pipelineLayout);
+    ctx.DestroyPipeline(pipeline);
 
-				buffer.Unmap();
-				img.Transition(ImageLayout.Undefined, ImageLayout.TransferDstOptimal);
-				img.CopyBuffer(buffer, new Extent3D(500, 500, 1));
-				img.Transition(ImageLayout.TransferDstOptimal, ImageLayout.General);
+    void* mappedData = null;
+    AllocatedBuffer buffer = ctx.CreateBuffer(500*500*4, BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.HostVisibleBit);
+    ctx.TransitionImageLayout(image.Image, ImageLayout.General, ImageLayout.TransferSrcOptimal);
+    ctx.CopyImageToBuffer(image.Image, buffer.buffer, new Extent3D(500,500,1), ImageLayout.TransferSrcOptimal);
+    ctx.TransitionImageLayout(image.Image, ImageLayout.TransferSrcOptimal, ImageLayout.General);
 
-				buffer.Dispose();
-				buffer = ctx.CreateBuffer(500 * 500 * 4, BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.HostVisibleBit);
+    //copy data using a staging buffer
+    uint[] newImageData = new uint[500 * 500];
+    ctx.MapMemory(buffer.memory, ref mappedData);
+    fixed (void* pNewImageData = newImageData)
+    {
+        Buffer.MemoryCopy(mappedData, pNewImageData,
+            newImageData.Length * sizeof(uint),
+            newImageData.Length * sizeof(uint));
+    }
+    ctx.UnmapMemory(buffer.memory);
+    ctx.DestroyBuffer(buffer);
 
-				img.CopyTo(buffer, new Extent3D(500, 500, 1), ImageLayout.General);*/
-				
-				uint[] newImageData = new uint[500 * 500];
-				buffer.Map(ref mapped);
-				fixed(void* newImgData = newImageData)
-				{
-					Buffer.MemoryCopy(mapped, newImgData,
-					                  newImageData.Length * sizeof(uint),
-					                  newImageData.Length * sizeof(uint));
-				}
-				buffer.Unmap();
-				
-				SKImageInfo info = new SKImageInfo(500, 500, SKColorType.Rgba8888, SKAlphaType.Premul);
-				SKBitmap bmp = new();
-				fixed(uint* imgData = newImageData)
-				{
-					bmp.InstallPixels(info, (nint) imgData, info.RowBytes);
-				}
+    //save image
+    SKImageInfo info = new(500, 500, SKColorType.Rgba8888, SKAlphaType.Premul);
+    SKBitmap bmp = new();
+    fixed (uint* pImageData = newImageData)
+        bmp.InstallPixels(info, (nint) pImageData, info.RowBytes);
+    using FileStream fs = File.Create("./render.png");
+    bmp.Encode(fs, SKEncodedImageFormat.Png, 100);
 
-				using FileStream fs = File.Create("./render.png");
-				bmp.Encode(fs, SKEncodedImageFormat.Png, 100);
-				
-				buffer.Dispose();
-
-				/*VkAllocatedImage img = ctx.CreateImage(500, 500, Format.R8G8B8A8Unorm, MemoryPropertyFlags.DeviceLocalBit, ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
-				VkAllocatedBuffer buffer = ctx.CreateBuffer(500 * 500 * 4, BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit);
-
-				uint[] imageData = new uint[500 * 500];
-				for (int i = 0; i < 500; i++)
-				{
-					for (int j = 0; j < 500; j++)
-					{
-						float x = i / 500f;
-						float y = j / 500f;
-						imageData[i + j * 500] = 0xff000000 | (uint) (x * 255f) << 8 | (uint) (y * 255f);
-					}
-				}
-
-				void* mapped = default;
-				buffer.Map(ref mapped);
-				fixed(void* imgData = imageData)
-				{
-					Buffer.MemoryCopy(imgData, mapped, imageData.Length * sizeof(uint), imageData.Length * sizeof(uint));
-				}
-
-				buffer.Unmap();
-				img.Transition(ImageLayout.Undefined, ImageLayout.TransferDstOptimal);
-				img.CopyBuffer(buffer, new Extent3D(500, 500, 1));
-				img.Transition(ImageLayout.TransferDstOptimal, ImageLayout.General);
-
-				buffer.Dispose();
-				buffer = ctx.CreateBuffer(500 * 500 * 4, BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.HostVisibleBit);
-
-				img.CopyTo(buffer, new Extent3D(500, 500, 1), ImageLayout.General);
-
-				uint[] newImageData = new uint[500 * 500];
-				buffer.Map(ref mapped);
-				fixed(void* newImgData = newImageData)
-				{
-					Buffer.MemoryCopy(mapped, newImgData,
-					                  newImageData.Length * sizeof(uint),
-					                  newImageData.Length * sizeof(uint));
-				}
-				buffer.Unmap();
-
-				SKImageInfo info = new SKImageInfo(500, 500, SKColorType.Rgba8888, SKAlphaType.Premul);
-				SKBitmap bmp = new();
-				fixed(uint* imgData = newImageData)
-				{
-					bmp.InstallPixels(info, (nint) imgData, info.RowBytes);
-				}
-
-				using FileStream fs = File.Create("./render.png");
-				bmp.Encode(fs, SKEncodedImageFormat.Png, 100);
-
-				buffer.Dispose();
-				img.Dispose();*/
-			}
-		}
-	}
+    //destroy image objects
+    ctx.DestroyImageView(imageView);
+    ctx.DestroyImage(image);
 }
