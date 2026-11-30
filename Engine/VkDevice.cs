@@ -14,7 +14,7 @@ namespace Engine
 
 		public VkDevice(ref VkArrayStrings arrayStrings, VkInstance instance, ref uint queueFamilyIndex)
 		{
-			api = instance.GetApi();
+			api = instance.Api;
 			
 			IReadOnlyCollection<PhysicalDevice> devices = api.GetPhysicalDevices(instance);
 			bool foundSuitable = false;

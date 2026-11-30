@@ -6,7 +6,7 @@ namespace Engine
 	{
 		public static DeviceQueueCreateInfo MakeMainCreateInfo(VkInstance instance, PhysicalDevice device, out uint queueFamilyIndex)
 		{
-			Vk api = instance.GetApi();
+			Vk api = instance.Api;
 			
 			uint queueFamilyCount = 0u;
 			api.GetPhysicalDeviceQueueFamilyProperties(device, ref queueFamilyCount);
@@ -45,5 +45,7 @@ namespace Engine
 		{
 			// TODO release managed resources here
 		}
+		
+		public static implicit operator Queue(VkQueue queue) => queue.queue;
 	}
 }

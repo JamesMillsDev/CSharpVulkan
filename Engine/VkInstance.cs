@@ -17,8 +17,9 @@ namespace Engine
 
 			return Vk.False;
 		}
-		
-		private readonly Vk vk = Vk.GetApi();
+
+		public Vk Api { get; } = Vk.GetApi();
+
 		private readonly Instance instance;
 		private readonly DebugUtilsMessengerEXT debugUtilsMessenger;
 		
@@ -59,12 +60,12 @@ namespace Engine
 				PNext = &debugInfo
 			};
 
-			if(vk.CreateInstance(ref instanceInfo, null, out instance) != Result.Success)
+			if(Api.CreateInstance(ref instanceInfo, null, out instance) != Result.Success)
 			{
 				throw new Exception("Instance could not be created");
 			}
 
-			if(!vk.TryGetInstanceExtension(instance, out extDebugUtils))
+			if(!Api.TryGetInstanceExtension(instance, out extDebugUtils))
 			{
 				throw new Exception($"Could not get instance extension {ExtDebugUtils.ExtensionName}");
 			}
@@ -75,12 +76,38 @@ namespace Engine
 		public void Dispose()
 		{
 			extDebugUtils?.DestroyDebugUtilsMessenger(instance, debugUtilsMessenger, null);
-			vk.DestroyInstance(instance, null);
-			vk.Dispose();
+			Api.DestroyInstance(instance, null);
+			Api.Dispose();
 			extDebugUtils?.Dispose();
 		}
 
-		public Vk GetApi() => vk;
+		public DeviceMemory Allocate(MemoryRequirements memoryRequirements, MemoryPropertyFlags propertyFlags, VkDevice device)
+		{
+			ulong size = memoryRequirements.Size;
+			uint typeIndex = FindMemoryTypeIndex(memoryRequirements.MemoryTypeBits, propertyFlags, device);
+			MemoryAllocateInfo allocInfo = new MemoryAllocateInfo
+			{
+				SType = StructureType.MemoryAllocateInfo,
+				AllocationSize = size,
+				MemoryTypeIndex = typeIndex
+			};
+			Api.AllocateMemory(device, &allocInfo, null, out DeviceMemory deviceMemory);
+			return deviceMemory;
+		}
+		
+		private uint FindMemoryTypeIndex(uint filter, MemoryPropertyFlags flags, VkDevice device)
+		{
+			Api.GetPhysicalDeviceMemoryProperties(device.Physical, out PhysicalDeviceMemoryProperties props);
+			for (int i = 0; i < props.MemoryTypeCount; i++)
+			{
+				if ((filter & (uint)(1 << i)) != 0u && (props.MemoryTypes[i].PropertyFlags & flags) == flags)
+				{
+					return (uint) i;
+				}
+			}
+			
+			throw new Exception("Unable to find suitable memory type");
+		}
 
 		public static implicit operator Instance(VkInstance instance) => instance.instance;
 	}

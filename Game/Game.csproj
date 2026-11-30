@@ -7,8 +7,45 @@
         <Nullable>enable</Nullable>
     </PropertyGroup>
 
+    <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
+      <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
+      <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
     <ItemGroup>
       <ProjectReference Include="..\Engine\Engine.csproj" />
     </ItemGroup>
+
+    <ItemGroup>
+      <PackageReference Include="SkiaSharp" Version="4.158.0" />
+    </ItemGroup>
+
+    <ItemGroup>
+	  <None Update="$(ProjectDir)\Resources\Shaders\*">
+        <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+	  </None>
+      <ShaderDir Include="$(ProjectDir)\Resources\Shaders\*" />
+      <CompiledShaders Include="$(ProjectDir)\Resources\Shaders\*.spv" />
+    </ItemGroup>
+	
+	<Target Name="CleanCompiledShaders" AfterTargets="Clean">
+      <Message Text="Clean compiled shaders \n@(CompiledShaders)" />
+      <Delete Files="@(CompiledShaders)" />
+    </Target>
+	
+	<Target Name="CompileShaders" BeforeTargets="ResolveReferences">
+	  <Message Text="Compile Shaders \n@(ShaderDir)" />
+	  <Exec Command="glslc &quot;%(ShaderDir.FullPath)&quot; -o &quot;%(ShaderDir.FullPath).spv&quot;" Condition="'%(ShaderDir.Extension)' != '.spv'" />
+	  <Message Text="Copy Shaders \n@(CompiledShaders)" />
+	  <ItemGroup>
+	    <None Include="@(CompiledShaders)">
+		  <Link>Resources/Shaders/%(Filename)%(Extension)</Link>
+		  <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+		</None>
+	  </ItemGroup>
+	</Target>
 
 </Project>
