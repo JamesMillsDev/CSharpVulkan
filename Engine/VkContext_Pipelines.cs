@@ -17,12 +17,12 @@ namespace Engine
                     MaxSets = 1,
                     Flags = DescriptorPoolCreateFlags.FreeDescriptorSetBit
                 };
-                vk.CreateDescriptorPool(device, ref createInfo, null, out DescriptorPool descriptorPool);
+                Vk.CreateDescriptorPool(device, ref createInfo, null, out DescriptorPool descriptorPool);
                 return descriptorPool;
             }
         }
         public void DestroyDescriptorPool(DescriptorPool descriptorPool) =>
-            vk.DestroyDescriptorPool(device, descriptorPool, null);
+            Vk.DestroyDescriptorPool(device, descriptorPool, null);
         public DescriptorSet AllocateDescriptorSet(DescriptorPool pool, DescriptorSetLayout setLayout)
         {
             DescriptorSetAllocateInfo allocInfo = new()
@@ -32,7 +32,7 @@ namespace Engine
                 DescriptorSetCount = 1,
                 PSetLayouts = &setLayout
             };
-            vk.AllocateDescriptorSets(device, ref allocInfo, out DescriptorSet descriptorSet);
+            Vk.AllocateDescriptorSets(device, ref allocInfo, out DescriptorSet descriptorSet);
             return descriptorSet;
         }
         public void UpdateDescriptorSetImage(ref DescriptorSet set, DescriptorImageInfo imageInfo, DescriptorType type,
@@ -48,12 +48,12 @@ namespace Engine
                 PImageInfo = &imageInfo,
                 DescriptorType = type
             };
-            vk.UpdateDescriptorSets(device, 1, &write, 0, null);
+            Vk.UpdateDescriptorSets(device, 1, &write, 0, null);
         }
         public void BindComputeDescriptorSet(CommandBuffer cmd, DescriptorSet set, PipelineLayout layout) =>
-            vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, layout, 0, 1, ref set, 0, null);
+            Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, layout, 0, 1, ref set, 0, null);
         public void Dispatch(CommandBuffer cmd, uint groupCountX, uint groupCountY, uint groupCountZ) =>
-            vk.CmdDispatch(cmd, groupCountX, groupCountY, groupCountZ);
+            Vk.CmdDispatch(cmd, groupCountX, groupCountY, groupCountZ);
         public DescriptorSetLayout CreateDescriptorSetLayout(DescriptorSetLayoutBinding[] bindings)
         {
             fixed (DescriptorSetLayoutBinding* pBindings = bindings)
@@ -64,12 +64,12 @@ namespace Engine
                     BindingCount = (uint)bindings.Length,
                     PBindings = pBindings
                 };
-                vk.CreateDescriptorSetLayout(device, ref layoutCreateInfo, null, out DescriptorSetLayout setLayout);
+                Vk.CreateDescriptorSetLayout(device, ref layoutCreateInfo, null, out DescriptorSetLayout setLayout);
                 return setLayout;
             }
         }
         public void DestroyDescriptorSetLayout(DescriptorSetLayout setLayout) =>
-            vk.DestroyDescriptorSetLayout(device, setLayout, null);
+            Vk.DestroyDescriptorSetLayout(device, setLayout, null);
     
         public ShaderModule LoadShaderModule(string filename)
         {
@@ -82,11 +82,11 @@ namespace Engine
                     CodeSize = (nuint) shaderCode.Length,
                     PCode = (uint*)pShaderCode,
                 };
-                vk.CreateShaderModule(device, ref createInfo, null, out ShaderModule module);
+                Vk.CreateShaderModule(device, ref createInfo, null, out ShaderModule module);
                 return module;
             }
         }
-        public void DestroyShaderModule(ShaderModule shaderModule) => vk.DestroyShaderModule(device, shaderModule, null);
+        public void DestroyShaderModule(ShaderModule shaderModule) => Vk.DestroyShaderModule(device, shaderModule, null);
         public PipelineLayout CreatePipelineLayout(DescriptorSetLayout setLayout)
         {
             PipelineLayoutCreateInfo layoutInfo = new()
@@ -95,10 +95,10 @@ namespace Engine
                 SetLayoutCount = 1,
                 PSetLayouts = &setLayout
             };
-            vk.CreatePipelineLayout(device, ref layoutInfo, null, out PipelineLayout pipelineLayout);
+            Vk.CreatePipelineLayout(device, ref layoutInfo, null, out PipelineLayout pipelineLayout);
             return pipelineLayout;
         }
-        public void DestroyPipelineLayout(PipelineLayout layout) => vk.DestroyPipelineLayout(device, layout, null);
+        public void DestroyPipelineLayout(PipelineLayout layout) => Vk.DestroyPipelineLayout(device, layout, null);
 
         public Pipeline CreateComputePipeline(PipelineLayout layout, ShaderModule shaderModule)
         {
@@ -118,10 +118,10 @@ namespace Engine
                 Layout = layout,
                 Stage = stageInfo
             };
-            vk.CreateComputePipelines(device, default, 1, ref computeInfo, null, out Pipeline pipeline);
+            Vk.CreateComputePipelines(device, default, 1, ref computeInfo, null, out Pipeline pipeline);
             return pipeline;
         }
-        public void DestroyPipeline(Pipeline pipeline) => vk.DestroyPipeline(device, pipeline, null);
-        public void BindComputePipeline(CommandBuffer cmd, Pipeline pipeline) => vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, pipeline);
+        public void DestroyPipeline(Pipeline pipeline) => Vk.DestroyPipeline(device, pipeline, null);
+        public void BindComputePipeline(CommandBuffer cmd, Pipeline pipeline) => Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, pipeline);
     }
 }

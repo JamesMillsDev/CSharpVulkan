@@ -7,7 +7,8 @@ namespace Engine
 {
     public unsafe partial class VkContext : IDisposable
     {
-        private readonly Vk vk = Vk.GetApi();
+        public Vk Vk { get; } = Vk.GetApi();
+        public Device Device => device;
 
         private readonly Instance instance;
         private readonly DebugUtilsMessengerEXT debugUtilsMessenger;
@@ -66,12 +67,12 @@ namespace Engine
                 PNext = &debugInfo
             };
 
-            if (vk.CreateInstance(ref instanceInfo, null, out instance) != Result.Success)
+            if (Vk.CreateInstance(ref instanceInfo, null, out instance) != Result.Success)
             {
                 throw new Exception("Instance could not be created");
             }
 
-            if (!vk.TryGetInstanceExtension(instance, out extDebugUtils))
+            if (!Vk.TryGetInstanceExtension(instance, out extDebugUtils))
             {
                 throw new Exception($"Could not get instance extension {ExtDebugUtils.ExtensionName}");
             }
@@ -79,15 +80,15 @@ namespace Engine
             extDebugUtils.CreateDebugUtilsMessenger(instance, ref debugInfo, null, out debugUtilsMessenger);
 
             //select discrete gpu - if none is available use first device
-            IReadOnlyCollection<PhysicalDevice>? devices = vk.GetPhysicalDevices(instance);
+            IReadOnlyCollection<PhysicalDevice>? devices = Vk.GetPhysicalDevices(instance);
             foreach (PhysicalDevice gpu in devices)
             {
-                PhysicalDeviceProperties properties = vk.GetPhysicalDeviceProperties(gpu);
+                PhysicalDeviceProperties properties = Vk.GetPhysicalDeviceProperties(gpu);
                 if (properties.DeviceType == PhysicalDeviceType.DiscreteGpu) physicalDevice = gpu;
             }
 
             if (physicalDevice.Handle == 0) physicalDevice = devices.First();
-            PhysicalDeviceProperties deviceProps = vk.GetPhysicalDeviceProperties(physicalDevice);
+            PhysicalDeviceProperties deviceProps = Vk.GetPhysicalDeviceProperties(physicalDevice);
             Console.WriteLine(SilkMarshal.PtrToString((nint)deviceProps.DeviceName));
 
             List<string> enabledDeviceExtensions = []; //empty for now!
@@ -97,10 +98,10 @@ namespace Engine
 
             float defaultPriority = 1.0f;
             uint queueFamilyCount = 0u;
-            vk.GetPhysicalDeviceQueueFamilyProperties(physicalDevice, ref queueFamilyCount, null);
+            Vk.GetPhysicalDeviceQueueFamilyProperties(physicalDevice, ref queueFamilyCount, null);
             QueueFamilyProperties[] queueFamilies = new QueueFamilyProperties[queueFamilyCount];
             fixed (QueueFamilyProperties* pQueueFamilies = queueFamilies)
-                vk.GetPhysicalDeviceQueueFamilyProperties(physicalDevice, ref queueFamilyCount, pQueueFamilies);
+                Vk.GetPhysicalDeviceQueueFamilyProperties(physicalDevice, ref queueFamilyCount, pQueueFamilies);
             for (uint i = 0u; i < queueFamilies.Length; i++)
             {
                 if (queueFamilies[i].QueueFlags.HasFlag(QueueFlags.GraphicsBit) ||
@@ -130,12 +131,12 @@ namespace Engine
                 PQueueCreateInfos = &queueCreateInfo
             };
 
-            if (vk.CreateDevice(physicalDevice, ref deviceCreateInfo, null, out device) != Result.Success)
+            if (Vk.CreateDevice(physicalDevice, ref deviceCreateInfo, null, out device) != Result.Success)
             {
                 throw new Exception("Could not create device");
             }
 
-            vk.GetDeviceQueue(device, mainQueueIndex, 0, out mainQueue);
+            Vk.GetDeviceQueue(device, mainQueueIndex, 0, out mainQueue);
 
             SilkMarshal.Free((nint)pPEnabledLayers);
             SilkMarshal.Free((nint)pPEnabledInstanceExtensions);
@@ -147,7 +148,7 @@ namespace Engine
                 QueueFamilyIndex = mainQueueIndex,
                 Flags = CommandPoolCreateFlags.TransientBit | CommandPoolCreateFlags.ResetCommandBufferBit
             };
-            if (vk.CreateCommandPool(device, ref poolInfo, null, out commandPool) != Result.Success)
+            if (Vk.CreateCommandPool(device, ref poolInfo, null, out commandPool) != Result.Success)
                 throw new Exception("Could not create command pool");
         }
 
@@ -162,17 +163,17 @@ namespace Engine
         }
 
         public Result SubmitMainQueue(SubmitInfo submitInfo, Fence fence) =>
-            vk.QueueSubmit(mainQueue, 1, ref submitInfo, fence);
+            Vk.QueueSubmit(mainQueue, 1, ref submitInfo, fence);
 
-        private Result WaitForQueue() => vk.QueueWaitIdle(mainQueue);
+        public Result WaitForQueue() => Vk.QueueWaitIdle(mainQueue);
 
         public void Dispose()
         {
-            vk.DestroyCommandPool(device, commandPool, null);
-            vk.DestroyDevice(device, null);
+            Vk.DestroyCommandPool(device, commandPool, null);
+            Vk.DestroyDevice(device, null);
             extDebugUtils.DestroyDebugUtilsMessenger(instance, debugUtilsMessenger, null);
-            vk.DestroyInstance(instance, null);
-            vk.Dispose();
+            Vk.DestroyInstance(instance, null);
+            Vk.Dispose();
             extDebugUtils.Dispose();
         }
     }

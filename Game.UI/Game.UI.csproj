@@ -1,0 +1,61 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ApplicationManifest>app.manifest</ApplicationManifest>
+    </PropertyGroup>
+    <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
+      <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+    <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
+      <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Folder Include="Models\"/>
+        <AvaloniaResource Include="Assets\**"/>
+        <Folder Include="Resources\" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Avalonia" Version="12.2.0"/>
+        <PackageReference Include="Avalonia.Desktop" Version="12.2.0"/>
+        <PackageReference Include="Avalonia.Themes.Fluent2" Version="12.2.0"/>
+        <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.0"/>
+        <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
+            <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
+            <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
+        </PackageReference>
+        <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2"/>
+    </ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\Engine\Engine.csproj" />
+    </ItemGroup>
+	
+    <ItemGroup>
+	  <None Update="$(ProjectDir)\Resources\Shaders\*">
+        <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+	  </None>
+      <ShaderDir Include="$(ProjectDir)\Resources\Shaders\*" />
+      <CompiledShaders Include="$(ProjectDir)\Resources\Shaders\*.spv" />
+    </ItemGroup>
+	
+	<Target Name="CleanCompiledShaders" AfterTargets="Clean">
+      <Message Text="Clean compiled shaders \n@(CompiledShaders)" />
+      <Delete Files="@(CompiledShaders)" />
+    </Target>
+	
+	<Target Name="CompileShaders" BeforeTargets="ResolveReferences">
+	  <Message Text="Compile Shaders \n@(ShaderDir)" />
+	  <Exec Command="glslc &quot;%(ShaderDir.FullPath)&quot; -o &quot;%(ShaderDir.FullPath).spv&quot;" Condition="'%(ShaderDir.Extension)' != '.spv'" />
+	  <Message Text="Copy Shaders \n@(CompiledShaders)" />
+	  <ItemGroup>
+	    <None Include="@(CompiledShaders)">
+		  <Link>Assets/Shaders/%(Filename)%(Extension)</Link>
+		  <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+		</None>
+	  </ItemGroup>
+	</Target>
+</Project>
